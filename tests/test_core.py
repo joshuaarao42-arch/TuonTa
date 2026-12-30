@@ -120,9 +120,9 @@ class TransferTests(unittest.TestCase):
             path = Path(tmp) / "lib.json"
             self.assertEqual(export_json(src, path), {"notes": 1, "decks": 1, "cards": 1})
             dst = Database()
-            self.assertEqual(import_json(dst, path), {"notes": 1, "decks": 1, "cards": 1})
+            self.assertEqual(import_json(dst, path), {"notes": 1, "decks": 1, "cards": 1, "quizzes": 0})
             self.assertEqual(dst.list_cards()[0]["box"], 2)
-            self.assertEqual(import_json(dst, path), {"notes": 0, "decks": 0, "cards": 0})  # idempotent
+            self.assertEqual(import_json(dst, path), {"notes": 0, "decks": 0, "cards": 0, "quizzes": 0})  # idempotent
 
     def test_rejects_bad_files(self):
         db = Database()
@@ -136,6 +136,35 @@ class TransferTests(unittest.TestCase):
             with self.assertRaises(TransferError):
                 import_json(db, Path(tmp) / "missing.json")
         self.assertEqual(db.stats()["notes"], 0)
+
+    def test_quiz_results_are_restored_once(self):
+        src = Database()
+        deck = src.add_deck("Bio")
+        src.save_quiz(deck, "Bio", 10, 8, 60)
+        src.save_quiz(None, "All decks", 5, 5, 30)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lib.json"
+            export_json(src, path)
+            dst = Database()
+            self.assertEqual(import_json(dst, path)["quizzes"], 2)
+            self.assertEqual(import_json(dst, path)["quizzes"], 0)
+        columns = ("deck_name", "total", "correct", "seconds", "taken_at")
+        rows = [[tuple(r[c] for c in columns) for r in db.recent_quizzes()] for db in (src, dst)]
+        self.assertEqual(*rows)
+        linked = {r["deck_name"]: r["deck_id"] for r in dst.recent_quizzes()}
+        self.assertEqual(linked, {"Bio": dst.list_decks()[0]["id"], "All decks": None})
+        self.assertEqual(dst.stats()["avg_score"], src.stats()["avg_score"])
+
+    def test_bad_quiz_results_import_nothing(self):
+        good = {"deck_name": "Bio", "total": 5, "correct": 5, "seconds": 1, "taken_at": "2026-01-01T00:00:00"}
+        db = Database()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bad.json"
+            for results in ("x", ["x"], [{**good, "taken_at": "soon"}], [{**good, "deck_name": 5}]):
+                path.write_text(json.dumps({"app": "TuonTa", "notes": [{"title": "N"}], "decks": [], "quiz_results": results}))
+                with self.assertRaises(TransferError):
+                    import_json(db, path)
+        self.assertEqual((db.stats()["notes"], db.stats()["quizzes"]), (0, 0))
 
 
 if __name__ == "__main__":

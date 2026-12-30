@@ -65,9 +65,11 @@ def import_json(db: Database, path: Path | str) -> dict:
         raise TransferError("That file is not valid JSON.") from exc
     if not isinstance(data, dict) or data.get("app") != APP_NAME:
         raise TransferError("That file is not a TuonTa export.")
-    notes, decks = data.get("notes", []), data.get("decks", [])
+    notes, decks, quizzes = data.get("notes", []), data.get("decks", []), data.get("quiz_results", [])
     if not isinstance(notes, list) or not isinstance(decks, list):
         raise TransferError("The export is missing its notes or decks list.")
+    if not isinstance(quizzes, list):
+        raise TransferError("The quiz results list is malformed.")
 
     # validate everything first so a bad file never half-imports
     clean_notes = []
@@ -88,7 +90,20 @@ def import_json(db: Database, path: Path | str) -> dict:
                           _int(c.get("box"), 1, 1, 5), _int(c.get("seen"), 0), _int(c.get("correct"), 0)))
         clean_decks.append((_text(d.get("name"), "deck name"), cards))
 
-    added = {"notes": 0, "decks": 0, "cards": 0}
+    clean_quizzes = []
+    for q in quizzes:
+        if not isinstance(q, dict):
+            raise TransferError("A quiz result entry is malformed.")
+        taken_at = _text(q.get("taken_at"), "quiz date")
+        try:
+            datetime.fromisoformat(taken_at)
+        except ValueError:
+            raise TransferError('Invalid data: "quiz date" is not a date.') from None
+        total = _int(q.get("total"), 0)
+        clean_quizzes.append((_text(q.get("deck_name"), "quiz deck name"), total,
+                              _int(q.get("correct"), 0, 0, total), _int(q.get("seconds"), 0), taken_at))
+
+    added = {"notes": 0, "decks": 0, "cards": 0, "quizzes": 0}
     have = {(r["title"], r["body"]) for r in db.conn.execute("SELECT title, body FROM notes")}
     for title, body, tags in clean_notes:
         if (title, body) not in have:
@@ -109,5 +124,17 @@ def import_json(db: Database, path: Path | str) -> dict:
             db.conn.execute("UPDATE cards SET box=?, seen=?, correct=? WHERE id=?", (box, seen, correct, card_id))
             known.add(front.strip().lower())
             added["cards"] += 1
+    deck_ids = {r["name"].lower(): r["id"] for r in db.list_decks()}
+    taken = {tuple(r) for r in db.conn.execute("SELECT deck_name, total, correct, seconds, taken_at FROM quiz_results")}
+    # Recent quizzes are listed by id, so insert in the order they were taken.
+    for quiz in sorted(clean_quizzes, key=lambda q: q[-1]):
+        if quiz in taken:
+            continue
+        db.conn.execute(
+            "INSERT INTO quiz_results(deck_id, deck_name, total, correct, seconds, taken_at) VALUES (?,?,?,?,?,?)",
+            (deck_ids.get(quiz[0].strip().lower()), *quiz),
+        )
+        taken.add(quiz)
+        added["quizzes"] += 1
     db.conn.commit()
     return added
