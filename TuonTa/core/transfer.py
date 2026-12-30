@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import APP_NAME, __version__
-from .database import Database
+from .database import MAX_DECK_NAME, MAX_TITLE, Database
 
 FORMAT = 1
 
@@ -74,7 +74,8 @@ def import_json(db: Database, path: Path | str) -> dict:
     for n in notes:
         if not isinstance(n, dict):
             raise TransferError("A note entry is malformed.")
-        clean_notes.append((_text(n.get("title"), "note title"), _text(n.get("body", ""), "note body", False),
+        # Shorten names the way the database does, so duplicates are recognised.
+        clean_notes.append((_text(n.get("title"), "note title").strip()[:MAX_TITLE], _text(n.get("body", ""), "note body", False),
                             _text(n.get("tags", ""), "note tags", False)))
     clean_decks = []
     for d in decks:
@@ -86,7 +87,7 @@ def import_json(db: Database, path: Path | str) -> dict:
                 raise TransferError("A card entry is malformed.")
             cards.append((_text(c.get("front"), "card front"), _text(c.get("back"), "card back"),
                           _int(c.get("box"), 1, 1, 5), _int(c.get("seen"), 0), _int(c.get("correct"), 0)))
-        clean_decks.append((_text(d.get("name"), "deck name"), cards))
+        clean_decks.append((_text(d.get("name"), "deck name").strip()[:MAX_DECK_NAME], cards))
 
     added = {"notes": 0, "decks": 0, "cards": 0}
     have = {(r["title"], r["body"]) for r in db.conn.execute("SELECT title, body FROM notes")}
@@ -97,9 +98,9 @@ def import_json(db: Database, path: Path | str) -> dict:
             added["notes"] += 1
     existing = {r["name"].lower() for r in db.list_decks()}
     for name, cards in clean_decks:
-        if name.strip().lower() not in existing:
+        if name.lower() not in existing:
             added["decks"] += 1
-            existing.add(name.strip().lower())
+            existing.add(name.lower())
         deck_id = db.get_or_create_deck(name)
         known = {r["front"].lower() for r in db.conn.execute("SELECT front FROM cards WHERE deck_id=?", (deck_id,))}
         for front, back, box, seen, correct in cards:

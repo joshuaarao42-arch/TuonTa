@@ -74,6 +74,10 @@ def normalize_tags(tags: str) -> str:
     return ", ".join(out)
 
 
+MAX_TITLE = 200
+MAX_DECK_NAME = 80
+
+
 class Database:
     def __init__(self, path: Path | str = ":memory:"):
         if str(path) != ":memory:":
@@ -94,7 +98,7 @@ class Database:
         now = _now()
         cur = self.conn.execute(
             "INSERT INTO notes(title, body, tags, source_image, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-            (title[:200], body, normalize_tags(tags), source_image, now, now),
+            (title[:MAX_TITLE], body, normalize_tags(tags), source_image, now, now),
         )
         self.conn.commit()
         return cur.lastrowid
@@ -105,7 +109,7 @@ class Database:
             raise ValueError("A note needs a title.")
         self.conn.execute(
             "UPDATE notes SET title=?, body=?, tags=?, updated_at=? WHERE id=?",
-            (title[:200], body, normalize_tags(tags), _now(), note_id),
+            (title[:MAX_TITLE], body, normalize_tags(tags), _now(), note_id),
         )
         self.conn.commit()
 
@@ -139,14 +143,14 @@ class Database:
         if not name:
             raise ValueError("A deck needs a name.")
         try:
-            cur = self.conn.execute("INSERT INTO decks(name, created_at) VALUES (?,?)", (name[:80], _now()))
+            cur = self.conn.execute("INSERT INTO decks(name, created_at) VALUES (?,?)", (name[:MAX_DECK_NAME], _now()))
         except sqlite3.IntegrityError:
             raise ValueError(f'A deck named "{name}" already exists.') from None
         self.conn.commit()
         return cur.lastrowid
 
     def get_or_create_deck(self, name: str) -> int:
-        row = self.conn.execute("SELECT id FROM decks WHERE name=?", (name.strip(),)).fetchone()
+        row = self.conn.execute("SELECT id FROM decks WHERE name=?", (name.strip()[:MAX_DECK_NAME],)).fetchone()
         return row["id"] if row else self.add_deck(name)
 
     def rename_deck(self, deck_id: int, name: str) -> None:
@@ -154,7 +158,7 @@ class Database:
         if not name:
             raise ValueError("A deck needs a name.")
         try:
-            self.conn.execute("UPDATE decks SET name=? WHERE id=?", (name[:80], deck_id))
+            self.conn.execute("UPDATE decks SET name=? WHERE id=?", (name[:MAX_DECK_NAME], deck_id))
         except sqlite3.IntegrityError:
             raise ValueError(f'A deck named "{name}" already exists.') from None
         self.conn.commit()
