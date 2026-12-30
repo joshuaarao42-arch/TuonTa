@@ -93,7 +93,8 @@ class DashboardPage(Page):
         self.chart.pack(fill="x")
         row = ctk.CTkFrame(left, fg_color="transparent")
         row.pack(anchor="w", pady=(24, 0))
-        button(row, "Review cards", lambda: app.show("review"), "secondary", "review").pack(side="left", padx=(0, 8))
+        self.review_button = button(row, "Review cards", lambda: app.show("review"), "secondary", "review")
+        self.review_button.pack(side="left", padx=(0, 8))
         button(row, "Take a quiz", lambda: app.show("quiz"), "secondary", "quiz").pack(side="left", padx=(0, 8))
         button(row, "Write a note", lambda: app.show("notes", new=True), "secondary", "notes").pack(side="left")
 
@@ -112,6 +113,7 @@ class DashboardPage(Page):
             else:
                 self._count(widget, int(value), suffix="%" if key == "avg_score" else "")
         self.chart.set_data(stats["week"])
+        self.review_button.configure(text=f'Review cards ({stats["due"]} due)' if stats["due"] else "Review cards")
         for child in self.quiz_box.winfo_children():
             child.destroy()
         quizzes = self.db.recent_quizzes(6)

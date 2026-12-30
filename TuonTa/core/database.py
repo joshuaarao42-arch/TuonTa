@@ -5,7 +5,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from ..config import MASTERED_BOX, MAX_BOX
+from ..config import MASTERED_BOX, MAX_BOX, REVIEW_DAYS
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS cards(
     seen INTEGER NOT NULL DEFAULT 0,
     correct INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    last_reviewed TEXT
+    last_reviewed TEXT,
+    due_on TEXT
 );
 CREATE TABLE IF NOT EXISTS reviews(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,6 +58,10 @@ CREATE INDEX IF NOT EXISTS idx_reviews_at ON reviews(reviewed_at);
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _today() -> str:
+    return date.today().isoformat()
 
 
 def _like(term: str) -> str:
@@ -85,7 +90,19 @@ class Database:
         self.conn = sqlite3.connect(str(path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        self._add_due_dates()
         self.conn.commit()
+
+    def _add_due_dates(self) -> None:
+        """Give libraries made before spaced review a due date for every reviewed card."""
+        if any(r["name"] == "due_on" for r in self.conn.execute("PRAGMA table_info(cards)")):
+            return
+        self.conn.execute("ALTER TABLE cards ADD COLUMN due_on TEXT")
+        for box, days in REVIEW_DAYS.items():
+            self.conn.execute(
+                "UPDATE cards SET due_on=date(last_reviewed, ?) WHERE box=? AND last_reviewed IS NOT NULL",
+                (f"+{days} days", box),
+            )
 
     def close(self) -> None:
         self.conn.close()
@@ -228,23 +245,47 @@ class Database:
         sql += " ORDER BY c.id DESC"
         return self.conn.execute(sql, args).fetchall()
 
-    def review_queue(self, deck_id: int | None = None, limit: int = 30):
+    def review_queue(self, deck_id: int | None = None, limit: int = 30, due_only: bool = False):
         """Weakest cards first (lowest Leitner box), random order inside a box."""
-        sql, args = "SELECT * FROM cards", []
+        sql, args = "SELECT * FROM cards WHERE 1=1", []
         if deck_id is not None:
-            sql += " WHERE deck_id=?"
+            sql += " AND deck_id=?"
             args.append(deck_id)
+        if due_only:
+            sql += " AND (due_on IS NULL OR due_on <= ?)"  # a new card has no date yet
+            args.append(_today())
         sql += " ORDER BY box ASC, RANDOM() LIMIT ?"
         args.append(limit)
         return self.conn.execute(sql, args).fetchall()
 
-    def record_review(self, card_id: int, known: bool) -> None:
+    def due_count(self, deck_id: int | None = None) -> int:
+        return len(self.review_queue(deck_id, limit=-1, due_only=True))
+
+    def next_due(self, deck_id: int | None = None) -> tuple[date, int] | None:
+        """The next day with cards after today, and how many come back then."""
+        sql, args = "SELECT due_on, COUNT(*) AS n FROM cards WHERE due_on > ?", [_today()]
+        if deck_id is not None:
+            sql += " AND deck_id=?"
+            args.append(deck_id)
+        row = self.conn.execute(sql + " GROUP BY due_on ORDER BY due_on LIMIT 1", args).fetchone()
+        return (date.fromisoformat(row["due_on"]), row["n"]) if row else None
+
+    def record_review(self, card_id: int, known: bool, practice: bool = False) -> None:
+        """Save an answer and set the day the card comes back.
+
+        A card you know while practising early keeps its box and date. Moving it up
+        would push it weeks away after one evening.
+        """
         now = _now()
-        box_sql = f"MIN(box + 1, {MAX_BOX})" if known else "1"
         self.conn.execute(
-            f"UPDATE cards SET box={box_sql}, seen=seen+1, correct=correct+?, last_reviewed=? WHERE id=?",
+            "UPDATE cards SET seen=seen+1, correct=correct+?, last_reviewed=? WHERE id=?",
             (1 if known else 0, now, card_id),
         )
+        if not (known and practice):
+            row = self.conn.execute("SELECT box FROM cards WHERE id=?", (card_id,)).fetchone()
+            box = min(row["box"] + 1, MAX_BOX) if row and known else 1
+            due = date.today() + timedelta(days=REVIEW_DAYS[box])
+            self.conn.execute("UPDATE cards SET box=?, due_on=? WHERE id=?", (box, due.isoformat(), card_id))
         self.conn.execute("INSERT INTO reviews(card_id, known, reviewed_at) VALUES (?,?,?)", (card_id, int(known), now))
         self.conn.commit()
 
@@ -287,6 +328,7 @@ class Database:
             "notes": one("SELECT COUNT(*) FROM notes"),
             "decks": one("SELECT COUNT(*) FROM decks"),
             "cards": one("SELECT COUNT(*) FROM cards"),
+            "due": self.due_count(),
             "mastered": one(f"SELECT COUNT(*) FROM cards WHERE box >= {MASTERED_BOX}"),
             "quizzes": one("SELECT COUNT(*) FROM quiz_results"),
             "avg_score": round(100 * (total_c or 0) / total_q) if total_q else None,

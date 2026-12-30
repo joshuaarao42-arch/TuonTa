@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .. import APP_NAME, __version__
+from ..config import MAX_BOX, REVIEW_DAYS
 from .database import MAX_DECK_NAME, MAX_TITLE, Database
 
 FORMAT = 1
@@ -23,7 +24,7 @@ def export_json(db: Database, path: Path | str) -> dict:
     decks = []
     for d in db.list_decks():
         cards = [
-            {k: c[k] for k in ("front", "back", "box", "seen", "correct")}
+            {k: c[k] for k in ("front", "back", "box", "seen", "correct", "due_on")}
             for c in db.conn.execute("SELECT * FROM cards WHERE deck_id=? ORDER BY id", (d["id"],))
         ]
         decks.append({"name": d["name"], "cards": cards})
@@ -53,6 +54,17 @@ def _text(value, field: str, required: bool = True) -> str:
 
 def _int(value, default: int, lo: int = 0, hi: int = 10**9) -> int:
     return max(lo, min(hi, value)) if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+def _due_date(value) -> str | None:
+    if value is None:  # new card, or an export made before spaced review
+        return None
+    try:
+        due = date.fromisoformat(_text(value, "card due date"))
+    except ValueError:
+        raise TransferError('Invalid data: "card due date" is not a date.') from None
+    # A wrong clock on the other computer must not hide a card for years.
+    return min(due, date.today() + timedelta(days=REVIEW_DAYS[MAX_BOX])).isoformat()
 
 
 def import_json(db: Database, path: Path | str) -> dict:
@@ -88,7 +100,8 @@ def import_json(db: Database, path: Path | str) -> dict:
             if not isinstance(c, dict):
                 raise TransferError("A card entry is malformed.")
             cards.append((_text(c.get("front"), "card front"), _text(c.get("back"), "card back"),
-                          _int(c.get("box"), 1, 1, 5), _int(c.get("seen"), 0), _int(c.get("correct"), 0)))
+                          _int(c.get("box"), 1, 1, 5), _int(c.get("seen"), 0), _int(c.get("correct"), 0),
+                          _due_date(c.get("due_on"))))
         clean_decks.append((_text(d.get("name"), "deck name").strip()[:MAX_DECK_NAME], cards))
 
     clean_quizzes = []
@@ -118,11 +131,12 @@ def import_json(db: Database, path: Path | str) -> dict:
             existing.add(name.lower())
         deck_id = db.get_or_create_deck(name)
         known = {r["front"].lower() for r in db.conn.execute("SELECT front FROM cards WHERE deck_id=?", (deck_id,))}
-        for front, back, box, seen, correct in cards:
+        for front, back, box, seen, correct, due_on in cards:
             if front.strip().lower() in known:
                 continue
             card_id = db.add_card(deck_id, front, back)
-            db.conn.execute("UPDATE cards SET box=?, seen=?, correct=? WHERE id=?", (box, seen, correct, card_id))
+            db.conn.execute("UPDATE cards SET box=?, seen=?, correct=?, due_on=? WHERE id=?",
+                            (box, seen, correct, due_on, card_id))
             known.add(front.strip().lower())
             added["cards"] += 1
     deck_ids = {r["name"].lower(): r["id"] for r in db.list_decks()}
