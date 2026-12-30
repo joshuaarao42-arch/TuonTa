@@ -17,3 +17,7 @@ MAX_IMAGE_MB = 25
 
 MASTERED_BOX = 4      # a card in box 4+ counts as mastered
 MAX_BOX = 5
+
+# Days until a card comes back after it lands in a box. Box 1 is a missed card,
+# so it stays due today.
+REVIEW_DAYS = {1: 0, 2: 1, 3: 3, 4: 7, 5: 14}
