@@ -33,7 +33,7 @@ becomes. The same folded corner appears on every flashcard in the app. The logo 
 - **Offline OCR** with Tesseract. Images are cleaned up first (grayscale, upscaling, contrast, dark-theme inversion).
 - **Notes**: edit, tag, search, export to .txt, with unsaved-change protection and Ctrl+S.
 - **Flashcards**: decks, manual cards, and rule-based card detection from `Term: definition`, `Term - definition`, `Q:` / `A:` and question-then-answer lines.
-- **Review** with a flip animation and Leitner boxes: cards you miss return to box 1 and come up sooner.
+- **Review** with a flip animation and Leitner boxes. Cards you know come back after 1, 3, 7 and then 14 days. Cards you miss return to box 1 and stay due today. When nothing is due you can still practise early.
 - **Quiz** with multiple-choice questions built from your own cards (wrong options are other cards' answers).
 - **Progress**: day streak, mastered cards, quiz average, 7-day activity chart, quiz history.
 - **Data**: everything in SQLite; full JSON export and import (validated, duplicate-safe).
