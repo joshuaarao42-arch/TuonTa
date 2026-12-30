@@ -124,6 +124,17 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(dst.list_cards()[0]["box"], 2)
             self.assertEqual(import_json(dst, path), {"notes": 0, "decks": 0, "cards": 0})  # idempotent
 
+    def test_reimporting_long_names_is_safe(self):
+        library = {"app": "TuonTa", "notes": [{"title": "N" * 250, "body": "b"}],
+                   "decks": [{"name": "D" * 90, "cards": [{"front": "Q", "back": "A"}]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lib.json"
+            path.write_text(json.dumps(library))
+            db = Database()
+            first, second = import_json(db, path), import_json(db, path)
+        self.assertEqual((first["notes"], first["decks"], first["cards"]), (1, 1, 1))
+        self.assertEqual((second["notes"], second["decks"], second["cards"]), (0, 0, 0))
+
     def test_rejects_bad_files(self):
         db = Database()
         with tempfile.TemporaryDirectory() as tmp:
