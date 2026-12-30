@@ -101,7 +101,8 @@ class SettingsPage(Page):
         except TransferError as exc:
             self.app.notify(str(exc), "error")
             return
-        self.app.notify(f"Imported {n['notes']} notes, {n['decks']} decks and {n['cards']} cards")
+        self.app.notify(f"Imported {n['notes']} notes, {n['decks']} decks, {n['cards']} cards "
+                        f"and {n['quizzes']} quiz results")
 
     def open_folder(self):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
